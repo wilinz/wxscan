@@ -50,8 +50,9 @@ pub struct CoreScanner {
     release: ScannerRelease,
     scan_frame: ScanFrame,
     results_free: ResultsFree,
-    // Dropped last: the functions above live in it.
+    // Dropped last: the functions above live in it, and it needs TFLite.
     _library: Library,
+    _tflite: Option<Library>,
 }
 
 const NAME: &str = if cfg!(windows) {
@@ -77,23 +78,32 @@ fn candidates() -> Vec<PathBuf> {
     out
 }
 
-fn load() -> Result<Library, String> {
-    let mut last = String::new();
+/// The TFLite library the scanner needs, which the loader does not look for beside it.
+const TFLITE: &str = if cfg!(windows) {
+    "tensorflowlite_c.dll"
+} else {
+    "libtensorflowlite_c.so"
+};
+
+fn load() -> Result<(Library, Option<Library>), String> {
+    let mut why = Vec::new();
     for path in candidates() {
-        // SAFETY: loading the scanner library, whose initialisers are Rust's own.
+        // SAFETY: loading the TFLite C library and the scanner library; neither runs anything
+        // of consequence on load.
+        let tflite = unsafe { Library::new(path.with_file_name(TFLITE)) }.ok();
         match unsafe { Library::new(&path) } {
-            Ok(library) => return Ok(library),
-            Err(e) => last = e.to_string(),
+            Ok(library) => return Ok((library, tflite)),
+            Err(e) => why.push(e.to_string()),
         }
     }
-    Err(format!("{NAME} is not in this bundle: {last}"))
+    Err(format!("{NAME} did not load: {}", why.join("; ")))
 }
 
 impl CoreScanner {
     /// Take a reference on `borrowed`, or build a scanner from the weights when it is 0 or
     /// unknown.
     pub fn new(borrowed: usize, detect: &[u8], sr: &[u8]) -> Result<Self, String> {
-        let library = load()?;
+        let (library, tflite) = load()?;
         macro_rules! symbol {
             ($name:literal, $ty:ty) => {
                 // SAFETY: the signature is the one `wxscan.h` declares.
@@ -129,6 +139,7 @@ impl CoreScanner {
             scan_frame,
             results_free,
             _library: library,
+            _tflite: tflite,
         })
     }
 

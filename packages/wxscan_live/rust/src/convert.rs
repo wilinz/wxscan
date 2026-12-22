@@ -104,6 +104,22 @@ pub fn to_rgba(frame: &Frame, out: &mut Rgba) -> bool {
     true
 }
 
+/// The picture as a JPEG; `None` when there is none or it cannot be encoded.
+pub fn to_jpeg(picture: &Rgba) -> Option<Vec<u8>> {
+    let (w, h) = (
+        u16::try_from(picture.width).ok()?,
+        u16::try_from(picture.height).ok()?,
+    );
+    if picture.data.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 90)
+        .encode(&picture.data, w, h, jpeg_encoder::ColorType::Rgba)
+        .ok()?;
+    Some(out)
+}
+
 /// The luma of an RGBA picture, one byte a pixel.
 pub fn to_grey(picture: &Rgba, out: &mut Vec<u8>) {
     out.clear();
@@ -150,6 +166,18 @@ mod tests {
         assert_eq!(out.data, [0, 0, 255, 255, 255, 0, 0, 255]);
         assert!(to_rgba(&frame(Layout::Bgr24BottomUp, 1, 2, data), &mut out));
         assert_eq!(out.data, [255, 0, 0, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_picture_round_trips_through_jpeg() {
+        let picture = Rgba {
+            width: 8,
+            height: 8,
+            data: vec![255; 8 * 8 * 4],
+        };
+        let jpeg = to_jpeg(&picture).unwrap();
+        assert_eq!(jpeg_size(&jpeg), Some((8, 8)));
+        assert!(to_jpeg(&Rgba::default()).is_none());
     }
 
     #[test]

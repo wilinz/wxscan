@@ -203,6 +203,32 @@ pub unsafe extern "C" fn wxcam_picture(
     1
 }
 
+/// The newest picture as a JPEG, freed with [`wxcam_bytes_free`]; null before the first one.
+///
+/// # Safety
+/// `camera` comes from [`wxcam_open`]; `len` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn wxcam_jpeg(camera: *const Camera, len: *mut usize) -> *mut u8 {
+    // The explicit borrow is what rustc asks for behind a raw pointer.
+    #[allow(clippy::needless_borrow)]
+    let jpeg = convert::to_jpeg((&(*camera).engine).lock().unwrap().picture());
+    match jpeg {
+        Some(jpeg) => {
+            let jpeg = jpeg.into_boxed_slice();
+            *len = jpeg.len();
+            Box::into_raw(jpeg).cast()
+        }
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// `data` and `len` come from [`wxcam_jpeg`] and are not used again.
+#[no_mangle]
+pub unsafe extern "C" fn wxcam_bytes_free(data: *mut u8, len: usize) {
+    drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, len)));
+}
+
 /// Stop the stream and free the camera. No callback runs after this returns. The texture must
 /// have been released first.
 ///
