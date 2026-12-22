@@ -165,6 +165,10 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private var sessionId = 0L
     private var lastSessionId = 0L
 
+    /** Which scanner is wanted: moved on by every release, so that one still
+     *  being built for an earlier call is dropped. Main thread only. */
+    private var scannerGeneration = 0L
+
     /** The shortSide the current binding was built with, to notice a takeover
      *  that asks for a different resolution. */
     private var boundShortSide = 0
@@ -424,6 +428,10 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
      * Otherwise one is built here. A model that fails to load is not an error:
      * it falls back to plain image processing, which still scans, with a lower
      * detection rate on distant or small codes.
+     *
+     * Loading two networks is too slow for the main thread, so it is done on
+     * [worker]. [done] is called on the main thread, with false when the
+     * scanner was released or replaced while it was being built.
      */
     private fun ensureScanner(
         detect: ByteArray?,
@@ -431,6 +439,7 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         detectPath: String?,
         srPath: String?,
         borrowed: Long,
+        done: (Boolean) -> Unit,
     ) {
         // Whatever was held is given back first, unconditionally. Only the
         // caller that is about to own the camera reaches this — the ones that
@@ -449,6 +458,7 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         // takeover. The analyser reads the field per frame and skips a zero,
         // and the release is queued behind whatever frame is in flight on the
         // worker, so the swap is seen between frames and never under one.
+        // Frames are not decoded until the new one is in place.
         //
         // Releasing before retaining is safe even when it is the same scanner
         // twice over — but not for the reason the queueing suggests: the
@@ -470,13 +480,40 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 modelsLoaded = try {
                     NativeScanner.hasDetector(scannerHandle)
                 } catch (_: Throwable) { false }
+                done(true)
                 return
             }
         }
 
+        val generation = scannerGeneration
+        worker.execute {
+            val (handle, models) = buildScanner(detect, sr, detectPath, srPath)
+            main.post {
+                if (generation != scannerGeneration) {
+                    // Never published, so no frame can be using it.
+                    if (handle != 0L) {
+                        try { NativeScanner.release(handle) } catch (_: Throwable) {}
+                    }
+                    done(false)
+                } else {
+                    scannerHandle = handle
+                    modelsLoaded = models
+                    done(true)
+                }
+            }
+        }
+    }
+
+    /** A new scanner and whether it has its models; runs on [worker]. */
+    private fun buildScanner(
+        detect: ByteArray?,
+        sr: ByteArray?,
+        detectPath: String?,
+        srPath: String?,
+    ): Pair<Long, Boolean> {
         val empty = ByteArray(0)
         val fromPaths = detectPath != null || srPath != null
-        scannerHandle = try {
+        val handle = try {
             // Paths and buffers are not mixed: a caller sends one or the other,
             // and the Dart side refuses anything else before it gets here.
             if (fromPaths) NativeScanner.createFromPaths(detectPath, srPath)
@@ -489,14 +526,13 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             android.util.Log.w(TAG, "scanner from paths failed: ${e.message}")
             0L
         }
-        modelsLoaded = scannerHandle != 0L && (detect != null || detectPath != null)
-        if (scannerHandle == 0L) {
-            scannerHandle = try { NativeScanner.create(empty, empty) } catch (_: Throwable) { 0L }
-        }
+        if (handle != 0L) return handle to (detect != null || detectPath != null)
+        return (try { NativeScanner.create(empty, empty) } catch (_: Throwable) { 0L }) to false
     }
 
     /** Gives back the reference this side holds, if it holds one. */
     private fun releaseScanner() {
+        scannerGeneration++
         if (scannerHandle == 0L) return
         val h = scannerHandle
         scannerHandle = 0L
@@ -570,23 +606,45 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         // everything Dart lent it is gone. Handing over is the answer to both,
         // which is why there is no attempt to tell them apart.
         val bound = textureEntry
-        if (bound != null && cameraProvider != null) {
-            sessionId = ++lastSessionId
-            // The frames in flight are decoded with whatever this settles on;
-            // the caller that had the camera is not reading them any more.
-            ensureScanner(detect, sr, detectPath, srPath, borrowed)
+        if (bound != null && cameraProvider != null && !starting) {
+            val session = ++lastSessionId
+            sessionId = session
             if (shortSide != boundShortSide) {
                 try { rebindUseCases() } catch (_: Throwable) {}
             }
-            result.success(infoMap(bound.id()))
+            // The frames in flight are decoded with whatever this settles on;
+            // the caller that had the camera is not reading them any more.
+            ensureScanner(detect, sr, detectPath, srPath, borrowed) {
+                if (cameraProvider == null) {
+                    result.error("CANCELLED", "the camera was disposed while starting", null)
+                } else {
+                    // A later caller may have taken over meanwhile; this one
+                    // still gets its own session, which that one has ended.
+                    result.success(infoMap(bound.id()) + ("sessionId" to session))
+                }
+            }
             return
         }
         if (starting) {
             result.error("BUSY", "the camera is already starting", null)
             return
         }
-        ensureScanner(detect, sr, detectPath, srPath, borrowed)
         starting = true
+        // The camera and the scanner come up side by side, and the call is
+        // answered when both have. Everything here runs on the main thread.
+        var pending = 2
+        var answered = false
+        fun fail(code: String, message: String?) {
+            if (answered) return
+            answered = true
+            result.error(code, message, null)
+        }
+        fun arrived(textureId: Long) {
+            if (--pending > 0 || answered) return
+            answered = true
+            starting = false
+            result.success(infoMap(textureId))
+        }
         try {
             lifecycleRegistry.currentState = Lifecycle.State.RESUMED
             // A bind that failed part way leaves its entry behind, and the
@@ -595,6 +653,10 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             val entry = textureRegistry.createSurfaceTexture()
             textureEntry = entry
             val st: SurfaceTexture = entry.surfaceTexture()
+            ensureScanner(detect, sr, detectPath, srPath, borrowed) { current ->
+                if (current) arrived(entry.id())
+                else fail("CANCELLED", "the camera was disposed while starting")
+            }
 
             val future = ProcessCameraProvider.getInstance(appContext)
             future.addListener({
@@ -602,7 +664,7 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 // fetched. Teardown clears this and has released the entry, so
                 // there is nothing left to bind to.
                 if (!starting) {
-                    result.error("CANCELLED", "the camera was disposed while starting", null)
+                    fail("CANCELLED", "the camera was disposed while starting")
                     return@addListener
                 }
                 try {
@@ -610,16 +672,15 @@ class WxScanLivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     cameraProvider = provider
                     bindUseCases(st)
                     sessionId = ++lastSessionId
-                    starting = false
-                    main.post { result.success(infoMap(entry.id())) }
+                    main.post { arrived(entry.id()) }
                 } catch (e: Throwable) {
                     starting = false
-                    result.error("INIT_ERROR", e.message, null)
+                    fail("INIT_ERROR", e.message)
                 }
             }, ContextCompat.getMainExecutor(appContext))
         } catch (e: Throwable) {
             starting = false
-            result.error("INIT_ERROR", e.message, null)
+            fail("INIT_ERROR", e.message)
         }
     }
 

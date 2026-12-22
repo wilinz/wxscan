@@ -8,10 +8,12 @@
 /// to whatever composes it. [WxPreviewSize] says how far to turn.
 library;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../wxscan_live.dart';
+import 'desktop/live_texture.dart';
 
 /// The view type the browser preview is registered under.
 ///
@@ -52,7 +54,11 @@ class WxScanPreview extends StatelessWidget {
           // The browser's frames are in a <video> the platform view holds,
           // so there is no texture id to give and nothing to rebuild on.
           ? const HtmlElementView(viewType: wxScanPreviewViewType)
-          : Texture(textureId: value.textureId);
+          : switch (defaultTargetPlatform) {
+              TargetPlatform.linux ||
+              TargetPlatform.windows => LiveTexture(textureId: value.textureId),
+              _ => Texture(textureId: value.textureId),
+            };
     },
   );
 }

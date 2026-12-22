@@ -187,7 +187,7 @@ Windows；它支持的那几个平台上，读码的也各是各的——ML Kit�
 | Android | arm64-v8a、armeabi-v7a、x86_64 | CameraX，API 24+ |
 | iOS | 13.0+ | AVFoundation，13.0+ |
 | macOS | 10.15+，arm64 和 x86_64 | AVFoundation，10.15+ |
-| Linux、Windows | x86_64，Linux 还有 arm64 | — |
+| Linux、Windows | x86_64，Linux 还有 arm64 | Video4Linux2（glibc 2.38 起）与 Media Foundation |
 | Web | worker 里的 WebAssembly；扫描器模块是[单独构建的，不随包分发](packages/wxscan/README.zh-CN.md#自己构建扫描器) | `getUserMedia`，预览是平台视图 |
 | 纯 Dart（无 Flutter） | `dart run`、`dart test` | — |
 
