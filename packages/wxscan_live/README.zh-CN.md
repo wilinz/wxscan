@@ -335,6 +335,8 @@ worker 里跑，所以解码不卡页面。方法和手机上完全一样，区�
 | Android | CameraX，API 24+ |
 | iOS | AVFoundation，13.0+ |
 | macOS | AVFoundation，10.15+ |
+| Linux | Video4Linux2，见 [Windows 与 Linux](#windows-与-linux) |
+| Windows | Media Foundation，见 [Windows 与 Linux](#windows-与-linux) |
 | Web | `getUserMedia`，见[浏览器](#浏览器) |
 
 **Android 上请用 Flutter 3.44 或更新。** 3.41 及更早的引擎里有个门控，resize 时不把 viewport
@@ -345,9 +347,25 @@ metrics 送给 Dart。转屏就是一次 resize，于是 Dart 永远停在上一
 没有写进 pubspec 的版本约束里，因为除了转屏别的都能用，也不该为一个 Android 的引擎 bug
 拦住只发 iOS 的应用。
 
+## Windows 与 Linux
+
+相机由 `rust/` 里的一小段 Rust 读取，本包自己的构建钩子只在这两个目标上编它；插件里的
+C++ 只做预览纹理的注册。取帧、转换和识别都在原生侧，帧不进 Dart。对外接口与其他平台
+相同，差别如下：
+
+- 默认用机器上的第一个摄像头。环境变量 `WXSCAN_CAMERA` 可指定另一个（Linux 写设备
+  路径，Windows 写设备名）；`WXSCAN_CAMERA=files:<放 JPEG 的目录>` 改为回放图片，没有
+  摄像头的机器用它测试。
+- 没有补光灯、变焦和点按对焦：返回值与没有这些硬件的手机一致。
+- 不申请权限。系统拒绝访问设备时 `initialize` 抛 `PlatformException`，代码
+  `NO_PERMISSION`；摄像头被别的程序占用是 `BUSY`；没有摄像头是 `INIT_ERROR`。打开后
+  摄像头被拔掉，`scans` 流上报错，代码 `CAMERA_LOST`。
+- Linux 需要 glibc 2.38 及以上的发行版（如 Ubuntu 24.04），这是 `wxscan` 下载的 TFLite
+  库的要求。摄像头经 `/dev/video*` 打开；Flatpak、Snap 沙盒需要摄像头门户，目前不支持。
+
 ## 原生库
 
-这里不编任何原生代码。扫描器来自
+这里只编 Windows 与 Linux 的取帧库。扫描器来自
 [`wxscan`](https://pub.dev/packages/wxscan)
 （[源码](https://github.com/wilinz/wxscan/tree/main/packages/wxscan)），由它的构建
 钩子产出成一个 Dart code asset。本包依赖那个包，所以应用不管用了哪个，拿到的都只有

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Windows and Linux.** Live preview and scanning with the same
+  `WxScanController`, `WxScanValue`, `WxScanPreview` and `scans` stream. Capture
+  is Video4Linux2 and Media Foundation, written in Rust and built by this
+  package's build hook; the C++ plugin only registers the texture.
+
 ## 0.1.7
 
 - **Fix: the camera found no scanner on iOS and macOS.** Flutter names the

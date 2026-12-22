@@ -407,6 +407,8 @@ differs:
 | Android | CameraX, API 24+ |
 | iOS | AVFoundation, 13.0+ |
 | macOS | AVFoundation, 10.15+ |
+| Linux | Video4Linux2; see [Windows and Linux](#windows-and-linux) |
+| Windows | Media Foundation; see [Windows and Linux](#windows-and-linux) |
 | Web | `getUserMedia`; see [The browser](#the-browser) |
 
 **On Android, use Flutter 3.44 or newer.** Engines up to 3.41 gate viewport
@@ -420,9 +422,33 @@ released in 3.44.0. It is left out of the pubspec constraint because everything
 but rotation works below it, and an iOS-only application should not be held back
 by an Android engine bug.
 
+## Windows and Linux
+
+The camera is read by a small Rust library in `rust/`, built by this package's own
+build hook for these two targets only; the plugin's C++ does nothing but register
+the preview texture. Frames are captured, converted and scanned there and never
+reach Dart. The interface is the one of the other platforms, with these
+differences:
+
+- The first camera of the machine is used. `WXSCAN_CAMERA` in the environment
+  picks another (a device path on Linux, a device name on Windows), and
+  `WXSCAN_CAMERA=files:<directory of JPEGs>` replays pictures instead, which is
+  how a machine without a camera can be tested.
+- There is no torch, and no zoom or tap-to-focus: they report what a phone
+  without that hardware reports.
+- No permission is asked. `initialize` throws `PlatformException` with
+  `NO_PERMISSION` when the system refuses the device, `BUSY` when another program
+  holds the camera and `INIT_ERROR` when there is none. A camera that is
+  disconnected while open is reported as an error on the `scans` stream, with the
+  code `CAMERA_LOST`.
+- Linux needs a distribution with glibc 2.38 or newer (Ubuntu 24.04), which the
+  TFLite library `wxscan` fetches was built against. The camera is opened through
+  `/dev/video*`; a Flatpak or Snap sandbox would need the camera portal, which is
+  not supported.
+
 ## The native library
 
-Nothing native is built here. The scanner comes from
+The camera of Windows and Linux is the only native code built here. The scanner comes from
 [`wxscan`](https://pub.dev/packages/wxscan)
 ([source](https://github.com/wilinz/wxscan/tree/main/packages/wxscan)), whose build hook produces
 it as a Dart code asset. This package depends on that one, so an application
