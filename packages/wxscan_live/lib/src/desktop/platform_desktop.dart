@@ -207,7 +207,9 @@ class WxScanDesktop extends WxScanPlatform {
     native.stringFree(pointer);
     switch (kind) {
       case 1:
-        _scans.add(json);
+        // Results are posted from the recogniser's thread; one posted just before a pause
+        // arrives after it.
+        if (_scanning) _scans.add(json);
       case 2:
         final size = jsonDecode(json) as Map<String, dynamic>;
         _size = size;
