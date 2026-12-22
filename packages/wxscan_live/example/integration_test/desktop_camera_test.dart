@@ -6,6 +6,7 @@
 // Without the text the tests are skipped.
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -57,6 +58,37 @@ void main() {
       await listening.cancel();
       controller.dispose();
     });
+  }, skip: skip);
+
+  // With the default page transition, which takes a picture of the page: engines before Flutter
+  // 3.47.2 crash on the camera texture unless the preview keeps them from it.
+  testWidgets('pages with the preview come and go twenty times', (t) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await t.pumpWidget(
+      MaterialApp(navigatorKey: navigator, home: const Scaffold()),
+    );
+    Future<void> frames(int milliseconds) async {
+      for (var i = 0; i < milliseconds ~/ 50; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    for (var i = 0; i < 20; i++) {
+      final controller = (await t.runAsync(open))!;
+      navigator.currentState!.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(body: WxScanPreview(controller: controller)),
+        ),
+      );
+      await frames(500);
+      expect(find.byType(WxScanPreview), findsOneWidget, reason: 'round $i');
+      navigator.currentState!.pop();
+      await frames(500);
+      await t.runAsync(() async => controller.dispose());
+    }
   }, skip: skip);
 
   testWidgets('the camera opens and closes fifty times', (t) async {

@@ -362,6 +362,10 @@ C++ 只做预览纹理的注册。取帧、转换和识别都在原生侧，帧�
   摄像头被拔掉，`scans` 流上报错，代码 `CAMERA_LOST`。
 - Linux 需要 glibc 2.38 及以上的发行版（如 Ubuntu 24.04），这是 `wxscan` 下载的 TFLite
   库的要求。摄像头经 `/dev/video*` 打开；Flatpak、Snap 沙盒需要摄像头门户，目前不支持。
+- 3.47.2 之前的 Flutter 引擎在给摄像头纹理截图时会崩溃，默认的页面切换动画就会截图
+  （[flutter#190774](https://github.com/flutter/flutter/issues/190774)）。
+  `WxScanPreview` 会让所在页面不被截图，使用者什么都不用做；自己对预览调 `toImage`
+  仍需 3.47.2 或更新。
 
 ## 原生库
 

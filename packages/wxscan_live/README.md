@@ -445,6 +445,11 @@ differences:
   TFLite library `wxscan` fetches was built against. The camera is opened through
   `/dev/video*`; a Flatpak or Snap sandbox would need the camera portal, which is
   not supported.
+- Flutter engines before 3.47.2 crash when a picture of the camera texture is taken,
+  which the default page transition does
+  ([flutter#190774](https://github.com/flutter/flutter/issues/190774)).
+  `WxScanPreview` keeps its page from being snapshotted, so nothing has to be done;
+  taking a picture of the preview yourself (`toImage`) still needs 3.47.2 or newer.
 
 ## The native library
 
